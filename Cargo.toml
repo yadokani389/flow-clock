@@ -1,0 +1,17 @@
+[package]
+edition = "2024"
+name = "flow-clock"
+version = "0.1.0"
+
+[dependencies]
+bevy = "0.17.3"
+bevy_live_wallpaper = "0.1.0"
+chrono = { version = "0.4", default-features = false, features = [
+  "clock",
+  "std",
+] }
+clap = { version = "4.5.53", features = ["derive"] }
+
+[features]
+wayland = ["bevy_live_wallpaper/wayland"]
+x11 = ["bevy_live_wallpaper/x11"]
