@@ -6,7 +6,10 @@ mod sim;
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use bevy_live_wallpaper::{LiveWallpaperCamera, LiveWallpaperPlugin, WallpaperSurfaceInfo};
+use bevy_live_wallpaper::{
+    LiveWallpaperCamera, LiveWallpaperPlugin, WallpaperSurfaceInfo, WallpaperTargetMonitor,
+};
+use clap::Parser;
 use clock::ClockField;
 use sim::{FluidSim, GRID_SIZE, TIME_STEP};
 
@@ -30,6 +33,16 @@ struct FixedStepAccum {
 #[derive(Resource)]
 struct Obstacles {
     mask: Vec<bool>,
+}
+
+#[derive(Parser, Debug)]
+#[command(version, about, long_about = None)]
+struct Args {
+    /// target monitor
+    #[arg(short, long, default_value_t = 0)]
+    target: usize,
+    #[arg(short, long)]
+    all: bool,
 }
 
 fn main() {
@@ -57,28 +70,36 @@ fn main() {
         }));
     }
 
-    app.add_plugins(LiveWallpaperPlugin::default())
-        .insert_resource(ClearColor(Color::BLACK))
-        .insert_resource(FixedStepAccum::default())
-        .insert_resource(ClockField::new())
-        .insert_resource(Obstacles {
-            mask: vec![false; GRID_SIZE * GRID_SIZE],
-        })
-        .add_systems(Startup, setup_scene)
-        .add_systems(
-            Update,
-            (
-                update_clock_field,
-                update_obstacles,
-                inject_smoke,
-                cool_temperature_top,
-                apply_buoyancy,
-                advance_sim,
-                sync_canvas_size,
-            )
-                .chain(),
+    let args = Args::parse();
+
+    app.add_plugins(LiveWallpaperPlugin {
+        target_monitor: if args.all {
+            WallpaperTargetMonitor::All
+        } else {
+            WallpaperTargetMonitor::Index(args.target)
+        },
+    })
+    .insert_resource(ClearColor(Color::BLACK))
+    .insert_resource(FixedStepAccum::default())
+    .insert_resource(ClockField::new())
+    .insert_resource(Obstacles {
+        mask: vec![false; GRID_SIZE * GRID_SIZE],
+    })
+    .add_systems(Startup, setup_scene)
+    .add_systems(
+        Update,
+        (
+            update_clock_field,
+            update_obstacles,
+            inject_smoke,
+            cool_temperature_top,
+            apply_buoyancy,
+            advance_sim,
+            sync_canvas_size,
         )
-        .run();
+            .chain(),
+    )
+    .run();
 }
 
 fn setup_scene(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
