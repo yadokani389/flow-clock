@@ -7,7 +7,8 @@ use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy_live_wallpaper::{
-    LiveWallpaperCamera, LiveWallpaperPlugin, WallpaperSurfaceInfo, WallpaperTargetMonitor,
+    LiveWallpaperCamera, LiveWallpaperPlugin, WallpaperPointerState, WallpaperSurfaceInfo,
+    WallpaperTargetMonitor,
 };
 use clap::Parser;
 use clock::ClockField;
@@ -16,6 +17,7 @@ use sim::{FluidSim, GRID_SIZE, TIME_STEP};
 const SMOKE_EMIT_RADIUS: usize = 2;
 const SMOKE_DENSITY_INJECT: f32 = 8.0;
 const SMOKE_TEMP_INJECT: f32 = 4.0;
+const POINTER_EMIT_RADIUS: usize = 6;
 const BUOYANCY_FORCE: f32 = 1.2;
 const TEMP_COOL_BAND: usize = GRID_SIZE / 16;
 const TEMP_COOL_FACTOR: f32 = 0.8;
@@ -91,6 +93,7 @@ fn main() {
         (
             update_clock_field,
             update_obstacles,
+            inject_pointer_inputs,
             inject_smoke,
             cool_temperature_top,
             apply_buoyancy,
@@ -141,6 +144,63 @@ fn update_clock_field(mut clock: ResMut<ClockField>) {
 fn update_obstacles(clock: Res<ClockField>, mut obstacles: ResMut<Obstacles>) {
     for (mask_cell, &m) in obstacles.mask.iter_mut().zip(clock.current.iter()) {
         *mask_cell = m > 0.1;
+    }
+}
+
+fn inject_pointer_inputs(
+    state: Res<WallpaperPointerState>,
+    surface: Res<WallpaperSurfaceInfo>,
+    mut sim: ResMut<FluidSim>,
+) {
+    let Some(sample) = &state.last else { return };
+
+    // Convert screen position to wallpaper-local coordinates (origin: top-left of wallpaper).
+    let local = sample.position - surface.offset_position;
+    if local.x < 0.0 || local.y < 0.0 || local.x >= surface.size.x || local.y >= surface.size.y {
+        return;
+    }
+
+    let gx = (local.x / surface.size.x) * sim.w as f32;
+    let gy = (local.y / surface.size.y) * sim.h as f32;
+    let cx = gx.floor() as isize;
+    let cy = gy.floor() as isize;
+
+    let r = POINTER_EMIT_RADIUS.max(1) as isize;
+    let x_start = (cx - r).clamp(0, sim.w as isize - 1) as usize;
+    let x_end = (cx + r).clamp(0, sim.w as isize - 1) as usize;
+    let y_start = (cy - r).clamp(0, sim.h as isize - 1) as usize;
+    let y_end = (cy + r).clamp(0, sim.h as isize - 1) as usize;
+
+    let left_pressed = sample.pressed.contains(&MouseButton::Left);
+    let right_pressed = sample.pressed.contains(&MouseButton::Right);
+    if !left_pressed && !right_pressed {
+        return;
+    }
+
+    for y in y_start..=y_end {
+        let dy = y as isize - cy;
+        let row = y * sim.w;
+        for x in x_start..=x_end {
+            let dx = x as isize - cx;
+            if dx * dx + dy * dy > r * r {
+                continue;
+            }
+
+            let idx = row + x;
+
+            if left_pressed {
+                // Inject heat and smoke at the pointer location.
+                sim.temp_prev[idx] += SMOKE_TEMP_INJECT;
+                sim.dens_prev[idx] += SMOKE_DENSITY_INJECT;
+            }
+
+            if right_pressed {
+                // Add density and clamp temperature to zero at the pointer location.
+                sim.dens_prev[idx] += SMOKE_DENSITY_INJECT;
+                sim.temp[idx] = 0.0;
+                sim.temp_prev[idx] = 0.0;
+            }
+        }
     }
 }
 
