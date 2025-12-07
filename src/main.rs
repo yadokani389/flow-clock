@@ -4,8 +4,13 @@ mod clock;
 mod sim;
 
 use bevy::asset::RenderAssetUsages;
+use bevy::image::ImageSampler;
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use bevy::render::render_resource::{
+    AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat,
+};
+use bevy::shader::ShaderRef;
+use bevy::sprite_render::{Material2d, Material2dPlugin, MeshMaterial2d};
 use bevy_live_wallpaper::{
     LiveWallpaperCamera, LiveWallpaperPlugin, WallpaperPointerState, WallpaperSurfaceInfo,
     WallpaperTargetMonitor,
@@ -13,6 +18,8 @@ use bevy_live_wallpaper::{
 use clap::Parser;
 use clock::ClockField;
 use sim::{FluidSim, GRID_SIZE, TIME_STEP};
+use std::marker::PhantomData;
+use uuid::Uuid;
 
 const SMOKE_EMIT_RADIUS: usize = 2;
 const SMOKE_DENSITY_INJECT: f32 = 8.0;
@@ -36,6 +43,19 @@ struct FixedStepAccum {
 struct Obstacles {
     mask: Vec<bool>,
 }
+
+#[derive(Resource)]
+struct FlowMaterialHandle {
+    material: Handle<FlowMaterial>,
+}
+#[derive(Component)]
+struct FlowQuad;
+
+const FLOW_SHADER: &str = include_str!("flow.wgsl");
+const FLOW_SHADER_HANDLE: Handle<Shader> = Handle::Uuid(
+    Uuid::from_u128(0xfeed_cafe_dead_beef_0123_4567_89ab_cdef),
+    PhantomData,
+);
 
 #[derive(Parser, Debug)]
 #[command(version, about, long_about = None)]
@@ -81,6 +101,7 @@ fn main() {
             WallpaperTargetMonitor::Index(args.target)
         },
     })
+    .add_plugins(Material2dPlugin::<FlowMaterial>::default())
     .insert_resource(ClearColor(Color::BLACK))
     .insert_resource(FixedStepAccum::default())
     .insert_resource(ClockField::new())
@@ -98,6 +119,7 @@ fn main() {
             cool_temperature_top,
             apply_buoyancy,
             advance_sim,
+            upload_sim_texture,
             sync_canvas_size,
         )
             .chain(),
@@ -105,34 +127,76 @@ fn main() {
     .run();
 }
 
-fn setup_scene(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+struct FlowMaterial {
+    #[texture(0)]
+    field: Handle<Image>,
+    #[uniform(1)]
+    params: FlowParamsUniform,
+}
+
+#[derive(ShaderType, Clone, Copy, Debug)]
+struct FlowParamsUniform {
+    grid_size: Vec2,
+    screen_size: Vec2,
+}
+
+impl Material2d for FlowMaterial {
+    fn fragment_shader() -> ShaderRef {
+        FLOW_SHADER_HANDLE.clone().into()
+    }
+}
+
+fn setup_scene(
+    mut commands: Commands,
+    mut images: ResMut<Assets<Image>>,
+    mut shaders: ResMut<Assets<Shader>>,
+    mut materials: ResMut<Assets<FlowMaterial>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+) {
     let extent = Extent3d {
         width: GRID_SIZE as u32,
         height: GRID_SIZE as u32,
         depth_or_array_layers: 1,
     };
 
-    let image = Image::new_fill(
+    let mut image = Image::new_fill(
         extent,
         TextureDimension::D2,
-        &[0, 0, 0, 0],
-        TextureFormat::Rgba8UnormSrgb,
+        &[0u8; 16],
+        TextureFormat::Rgba32Float,
         RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
     );
+    image.sampler = ImageSampler::linear();
     let image_handle = images.add(image);
+
+    let _ = shaders.insert(
+        FLOW_SHADER_HANDLE.id(),
+        Shader::from_wgsl(FLOW_SHADER, "flow.wgsl"),
+    );
+
+    let material_handle = materials.add(FlowMaterial {
+        field: image_handle.clone(),
+        params: FlowParamsUniform {
+            grid_size: Vec2::splat(GRID_SIZE as f32),
+            screen_size: Vec2::ONE, // updated on first sync
+        },
+    });
 
     commands.spawn((Camera2d, LiveWallpaperCamera));
 
     commands.spawn((
-        Sprite {
-            image: image_handle.clone(),
-            ..default()
-        },
+        Mesh2d(meshes.add(Rectangle::default())),
+        MeshMaterial2d(material_handle.clone()),
         Transform::default(),
+        FlowQuad,
     ));
 
     commands.insert_resource(SimImage {
         handle: image_handle,
+    });
+    commands.insert_resource(FlowMaterialHandle {
+        material: material_handle,
     });
     commands.insert_resource(FluidSim::new(GRID_SIZE, GRID_SIZE));
 }
@@ -251,8 +315,6 @@ fn apply_buoyancy(mut sim: ResMut<FluidSim>) {
 
 fn advance_sim(
     mut sim: ResMut<FluidSim>,
-    mut images: ResMut<Assets<Image>>,
-    sim_image: Res<SimImage>,
     time: Res<Time>,
     obstacles: Res<Obstacles>,
     mut accum: ResMut<FixedStepAccum>,
@@ -265,104 +327,67 @@ fn advance_sim(
         accum.accum -= TIME_STEP;
         steps += 1;
     }
+}
 
-    if let Some(image) = images.get_mut(&sim_image.handle)
-        && let Some(bytes) = image.data.as_mut()
-    {
-        let render_w = image.texture_descriptor.size.width as usize;
-        let render_h = image.texture_descriptor.size.height as usize;
-        let grid_w = sim.w as f32;
-        let grid_h = sim.h as f32;
+fn upload_sim_texture(
+    sim: Res<FluidSim>,
+    obstacles: Res<Obstacles>,
+    mut images: ResMut<Assets<Image>>,
+    sim_image: Res<SimImage>,
+) {
+    let Some(image) = images.get_mut(&sim_image.handle) else {
+        return;
+    };
 
-        for y in 0..render_h {
-            let gy = ((y as f32 + 0.5) / render_h as f32) * (grid_h - 1.0);
-            let y0 = gy.floor() as usize;
-            let y1 = usize::min(y0 + 1, sim.h - 1);
-            let ty = gy - y0 as f32;
+    let expected_len = sim.w * sim.h * 4 * std::mem::size_of::<f32>();
+    let data = image.data.get_or_insert_with(|| vec![0; expected_len]);
+    if data.len() != expected_len {
+        data.resize(expected_len, 0);
+    }
 
-            for x in 0..render_w {
-                let gx = ((x as f32 + 0.5) / render_w as f32) * (grid_w - 1.0);
-                let x0 = gx.floor() as usize;
-                let x1 = usize::min(x0 + 1, sim.w - 1);
-                let tx = gx - x0 as f32;
+    for i in 0..sim.dens.len() {
+        let base = i * 16;
+        let dens_bytes = sim.dens[i].to_le_bytes();
+        let temp_bytes = sim.temp[i].to_le_bytes();
+        let obs = if obstacles.mask.get(i).copied().unwrap_or(false) {
+            1.0_f32
+        } else {
+            0.0_f32
+        };
+        let obs_bytes = obs.to_le_bytes();
+        let a_bytes = 1.0_f32.to_le_bytes();
 
-                let idx00 = y0 * sim.w + x0;
-                let idx10 = y0 * sim.w + x1;
-                let idx01 = y1 * sim.w + x0;
-                let idx11 = y1 * sim.w + x1;
-
-                // Sample density, temperature, and vector fields with bilinear interpolation.
-                let dens = bilerp_scalar(&sim.dens, idx00, idx10, idx01, idx11, tx, ty);
-                let temp = bilerp_scalar(&sim.temp, idx00, idx10, idx01, idx11, tx, ty);
-
-                let brightness = tone_map_density(dens);
-                let temp = tone_map_temperature(temp);
-
-                let mut out = [0.0_f32; 4];
-
-                let (r, g, b) = hue_to_rgb(0.6 + 0.5 * temp);
-
-                out[0] = r;
-                out[1] = g;
-                out[2] = b;
-                out[3] = brightness;
-
-                let base = (y * render_w + x) * 4;
-
-                let mask_idx = y0 * sim.w + x0;
-                if obstacles.mask.get(mask_idx).copied().unwrap_or(false) {
-                    out[0] = 0.;
-                    out[1] = 0.;
-                    out[2] = 0.;
-                    out[3] = 1.;
-                }
-
-                bytes[base] = (out[0] * 255.0) as u8; // R
-                bytes[base + 1] = (out[1] * 255.0) as u8; // G
-                bytes[base + 2] = (out[2] * 255.0) as u8; // B
-                bytes[base + 3] = (out[3] * 255.0) as u8; // A
-            }
-        }
+        data[base..base + 4].copy_from_slice(&dens_bytes);
+        data[base + 4..base + 8].copy_from_slice(&temp_bytes);
+        data[base + 8..base + 12].copy_from_slice(&obs_bytes);
+        data[base + 12..base + 16].copy_from_slice(&a_bytes);
     }
 }
 
-fn sync_canvas_size(surface: Res<WallpaperSurfaceInfo>, mut sprite: Single<&mut Sprite>) {
+fn sync_canvas_size(
+    surface: Res<WallpaperSurfaceInfo>,
+    mut quad: Single<&mut Transform, With<FlowQuad>>,
+    mut materials: ResMut<Assets<FlowMaterial>>,
+    mat_handle: Res<FlowMaterialHandle>,
+) {
     let size = surface.size;
-    if sprite.custom_size != Some(size) {
-        sprite.custom_size = Some(size);
+    let mut changed = false;
+    if quad.scale.x != size.x {
+        quad.scale.x = size.x;
+        changed = true;
+    }
+    if quad.scale.y != size.y {
+        quad.scale.y = size.y;
+        changed = true;
+    }
+    if changed {
+        quad.scale.z = 1.0;
+    }
+
+    if let Some(mat) = materials.get_mut(&mat_handle.material) {
+        mat.params.screen_size = size;
     }
 }
-
-fn tone_map_density(d: f32) -> f32 {
-    // Density is usually small; lift low values and compress highs.
-    const EXPOSURE: f32 = 2.5;
-    let v = (d * EXPOSURE) / (1.0 + d * EXPOSURE);
-    const INV_GAMMA: f32 = 1.0 / 1.3;
-    v.powf(INV_GAMMA).clamp(0.0, 1.0)
-}
-
-fn tone_map_temperature(t: f32) -> f32 {
-    // Temperature is positive; slightly flatter curve to expose mid-range.
-    const EXPOSURE: f32 = 2.;
-    let v = (t * EXPOSURE) / (1.0 + t * EXPOSURE);
-    const INV_GAMMA: f32 = 1.0 / 1.15;
-    v.powf(INV_GAMMA).clamp(0.0, 1.0)
-}
-
-fn bilerp_scalar(
-    f: &[f32],
-    idx00: usize,
-    idx10: usize,
-    idx01: usize,
-    idx11: usize,
-    tx: f32,
-    ty: f32,
-) -> f32 {
-    let x0 = f[idx00] * (1.0 - tx) + f[idx10] * tx;
-    let x1 = f[idx01] * (1.0 - tx) + f[idx11] * tx;
-    x0 * (1.0 - ty) + x1 * ty
-}
-
 fn apply_obstacles(sim: &mut FluidSim, mask: &[bool]) {
     for (i, &obs) in mask.iter().enumerate() {
         if obs {
@@ -376,20 +401,4 @@ fn apply_obstacles(sim: &mut FluidSim, mask: &[bool]) {
             sim.vy_prev[i] = 0.0;
         }
     }
-}
-
-fn hue_to_rgb(h: f32) -> (f32, f32, f32) {
-    let h = h.fract() * 6.0;
-    let c = 1.0;
-    let x = c * (1.0 - ((h % 2.0) - 1.0).abs());
-    let (r1, g1, b1) = match h as u32 {
-        0 => (c, x, 0.0),
-        1 => (x, c, 0.0),
-        2 => (0.0, c, x),
-        3 => (0.0, x, c),
-        4 => (x, 0.0, c),
-        _ => (c, 0.0, x),
-    };
-    let m = 0.0;
-    (r1 + m, g1 + m, b1 + m)
 }
