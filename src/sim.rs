@@ -8,7 +8,7 @@ pub const DENSITY_DECAY: f32 = 0.98;
 pub const TEMPERATURE_DECAY: f32 = 0.985;
 pub const TEMPERATURE_MAX: f32 = 6.0;
 pub const TIME_STEP: f32 = 1.0 / 60.0;
-pub const VELOCITY_DECAY: f32 = 0.98;
+pub const VELOCITY_DECAY: f32 = 0.975;
 
 #[derive(Resource)]
 pub struct FluidSim {
@@ -34,8 +34,8 @@ impl FluidSim {
             h,
             dens: vec![0.0; size],
             dens_prev: vec![0.0; size],
-            temp: vec![0.0; size],
-            temp_prev: vec![0.0; size],
+            temp: vec![2.0; size],
+            temp_prev: vec![2.0; size],
             vx: vec![0.0; size],
             vy: vec![0.0; size],
             vx_prev: vec![0.0; size],

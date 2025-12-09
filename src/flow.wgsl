@@ -8,18 +8,23 @@ struct FlowParams {
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var field_tex: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var<uniform> params: FlowParams;
 
+fn s_curve(x: f32) -> f32 {
+    return x * x * (3.0 - 2.0 * x);
+}
+
 fn tone_map_density(d: f32) -> f32 {
-    let exposure = 2.5;
+    let exposure = 1.5;
     let v = (d * exposure) / (1.0 + d * exposure);
-    let inv_gamma = 1.0 / 1.3;
-    return clamp(pow(v, inv_gamma), 0.0, 1.0);
+    let y = clamp(v, 0.0, 1.0);
+    return s_curve(y);
 }
 
 fn tone_map_temperature(t: f32) -> f32 {
     let exposure = 2.0;
     let v = (t * exposure) / (1.0 + t * exposure);
     let inv_gamma = 1.0 / 1.15;
-    return clamp(pow(v, inv_gamma), 0.0, 1.0);
+    let y = clamp(pow(v, inv_gamma), 0.0, 1.0);
+    return s_curve(s_curve(y));
 }
 
 fn hue_to_rgb(h: f32) -> vec3<f32> {
@@ -94,7 +99,7 @@ fn fragment(input: VertexOutput) -> @location(0) vec4<f32> {
 
     var brightness = tone_map_density(fields.x);
     let tt = tone_map_temperature(fields.y);
-    let rgb = hue_to_rgb(0.6 + 0.5 * tt);
+    let rgb = hue_to_rgb(0.667 + 0.35 * tt);
 
     if 0.5 < obs_edge {
         brightness = max(brightness, 0.8);

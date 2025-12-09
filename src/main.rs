@@ -21,12 +21,12 @@ use sim::{FluidSim, GRID_SIZE, TIME_STEP};
 use std::marker::PhantomData;
 use uuid::Uuid;
 
-const SMOKE_EMIT_RADIUS: usize = 2;
-const SMOKE_DENSITY_INJECT: f32 = 8.0;
+const SMOKE_EMIT_RADIUS: usize = 5;
+const SMOKE_DENSITY_INJECT: f32 = 16.0;
 const SMOKE_TEMP_INJECT: f32 = 4.0;
 const POINTER_EMIT_RADIUS: usize = 6;
 const BUOYANCY_FORCE: f32 = 1.2;
-const TEMP_COOL_BAND: usize = GRID_SIZE / 16;
+const TEMP_COOL_BAND: usize = GRID_SIZE / 12;
 const TEMP_COOL_FACTOR: f32 = 0.8;
 
 #[derive(Resource)]
@@ -34,7 +34,7 @@ struct SimImage {
     handle: Handle<Image>,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 struct FixedStepAccum {
     accum: f32,
 }
@@ -111,7 +111,6 @@ fn main() {
     })
     .add_plugins(Material2dPlugin::<FlowMaterial>::default())
     .insert_resource(ClearColor(Color::BLACK))
-    .insert_resource(FixedStepAccum::default())
     .insert_resource(ClockField::new())
     .insert_resource(Obstacles {
         mask: vec![false; GRID_SIZE * GRID_SIZE],
@@ -178,10 +177,12 @@ fn setup_scene(
     image.sampler = ImageSampler::linear();
     let image_handle = images.add(image);
 
-    let _ = shaders.insert(
-        FLOW_SHADER_HANDLE.id(),
-        Shader::from_wgsl(FLOW_SHADER, "flow.wgsl"),
-    );
+    shaders
+        .insert(
+            FLOW_SHADER_HANDLE.id(),
+            Shader::from_wgsl(FLOW_SHADER, "flow.wgsl"),
+        )
+        .ok();
 
     let material_handle = materials.add(FlowMaterial {
         field: image_handle.clone(),
@@ -325,7 +326,7 @@ fn advance_sim(
     mut sim: ResMut<FluidSim>,
     time: Res<Time>,
     obstacles: Res<Obstacles>,
-    mut accum: ResMut<FixedStepAccum>,
+    mut accum: Local<FixedStepAccum>,
 ) {
     accum.accum += time.delta_secs();
     let mut steps = 0;
@@ -396,6 +397,7 @@ fn sync_canvas_size(
         mat.params.screen_size = size;
     }
 }
+
 fn apply_obstacles(sim: &mut FluidSim, mask: &[bool]) {
     for (i, &obs) in mask.iter().enumerate() {
         if obs {

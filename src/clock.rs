@@ -3,8 +3,8 @@ use bevy::prelude::Resource;
 use chrono::{Local, Timelike};
 
 // Bigger, wide layout to fill screen
-const CELL_W: usize = 3; // pixel width for bitmap font
-const CELL_H: usize = 6; // pixel height (double the width to stretch vertically)
+const CELL_W: usize = 2; // pixel width for bitmap font
+const CELL_H: usize = 5; // pixel height (double the width to stretch vertically)
 const DIGIT_COLS: usize = 5;
 const DIGIT_ROWS: usize = 5;
 const DIGIT_W: usize = DIGIT_COLS * CELL_W;
@@ -57,7 +57,7 @@ fn draw_time(buf: &mut [f32], hour: i32, minute: i32) {
     let m2 = minute % 10;
 
     // layout
-    let total_w = DIGIT_W * 4 + DIGIT_SPACING * 3 + COLON_W;
+    let total_w = DIGIT_W * 4 + DIGIT_SPACING * 4 + COLON_W;
     let origin_x = (GRID_SIZE.saturating_sub(total_w)) / 2;
     let origin_y = (GRID_SIZE.saturating_sub(DIGIT_H)) / 2;
 
