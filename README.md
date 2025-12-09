@@ -2,6 +2,8 @@
 
 This is sample of [bevy_live_wallpaper](https://github.com/yadokani389/bevy_live_wallpaper).
 
+![demo](https://raw.githubusercontent.com/yadokani389/flow-clock/main/media/demo.gif)
+
 - **Run on Linux/BSD:**
 
 ```sh
