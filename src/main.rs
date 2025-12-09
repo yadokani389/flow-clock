@@ -12,8 +12,8 @@ use bevy::render::render_resource::{
 use bevy::shader::ShaderRef;
 use bevy::sprite_render::{Material2d, Material2dPlugin, MeshMaterial2d};
 use bevy_live_wallpaper::{
-    LiveWallpaperCamera, LiveWallpaperPlugin, WallpaperPointerState, WallpaperSurfaceInfo,
-    WallpaperTargetMonitor,
+    LiveWallpaperCamera, LiveWallpaperPlugin, WallpaperDisplayMode, WallpaperPointerState,
+    WallpaperSurfaceInfo, WallpaperTargetMonitor,
 };
 use clap::Parser;
 use clock::ClockField;
@@ -60,39 +60,41 @@ const FLOW_SHADER_HANDLE: Handle<Shader> = Handle::Uuid(
 #[derive(Parser, Debug)]
 #[command(version, about, long_about = None)]
 struct Args {
-    /// target monitor
+    /// Target monitor index (ignored if --all)
     #[arg(short, long, default_value_t = 0)]
     target: usize,
+    /// Use all monitors as one desktop span
     #[arg(short, long)]
     all: bool,
+    /// run in normal window instead of desktop wallpaper
+    #[arg(long)]
+    windowed: bool,
 }
 
 fn main() {
     let mut app = App::new();
 
-    // Platform-specific plugin setup
-    #[cfg(any(feature = "wayland", feature = "x11"))]
-    {
-        app.add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: None,
-            exit_condition: bevy::window::ExitCondition::DontExit,
-            ..default()
-        }));
-    }
+    let args = Args::parse();
 
-    #[cfg(target_os = "windows")]
-    {
-        // On Windows we must start as BorderlessFullscreen so the WorkerW child covers the monitor.
-        app.add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
+    let mut window_plugin = WindowPlugin::default();
+
+    if !args.windowed {
+        #[cfg(any(feature = "wayland", feature = "x11"))]
+        {
+            window_plugin.primary_window = None;
+            window_plugin.exit_condition = bevy::window::ExitCondition::DontExit;
+        }
+
+        #[cfg(target_os = "windows")]
+        {
+            window_plugin.primary_window = Some(Window {
                 decorations: false,
                 ..default()
-            }),
-            ..default()
-        }));
+            });
+        }
     }
 
-    let args = Args::parse();
+    app.add_plugins(DefaultPlugins.set(window_plugin));
 
     app.add_plugins(LiveWallpaperPlugin {
         target_monitor: if args.all {
@@ -100,6 +102,12 @@ fn main() {
         } else {
             WallpaperTargetMonitor::Index(args.target)
         },
+        display_mode: if args.windowed {
+            WallpaperDisplayMode::Windowed
+        } else {
+            WallpaperDisplayMode::Wallpaper
+        },
+        ..Default::default()
     })
     .add_plugins(Material2dPlugin::<FlowMaterial>::default())
     .insert_resource(ClearColor(Color::BLACK))

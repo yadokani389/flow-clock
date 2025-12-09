@@ -47,58 +47,62 @@
             cargo = toolchain;
             rustc = toolchain;
           };
-          flow-clock =
-            feature:
-            rustPlatform.buildRustPackage {
-              pname = "flow-clock";
-              version = "0.1.0";
+          flow-clock = rustPlatform.buildRustPackage {
+            pname = "flow-clock";
+            version = "0.1.0";
 
-              src = ./.;
+            src = ./.;
 
-              cargoLock.lockFile = ./Cargo.lock;
+            cargoLock.lockFile = ./Cargo.lock;
 
-              buildFeatures = [ feature ];
-              checkFeatures = [ feature ];
+            buildFeatures = [
+              "wayland"
+              "x11"
+            ];
+            checkFeatures = [
+              "wayland"
+              "x11"
+            ];
 
-              nativeBuildInputs = with pkgs; [
-                makeWrapper
-                pkg-config
+            nativeBuildInputs = with pkgs; [
+              makeWrapper
+              pkg-config
+            ];
+
+            buildInputs = with pkgs; [
+              zstd
+              libglvnd
+              alsa-lib
+              udev
+              vulkan-loader
+              wayland
+              xorg.libX11
+              xorg.libXcursor
+              xorg.libXi
+              xorg.libXrandr
+            ];
+
+            postFixup =
+              with pkgs;
+              lib.optionalString stdenv.hostPlatform.isLinux ''
+                patchelf $out/bin/flow-clock \
+                  --add-rpath ${
+                    lib.makeLibraryPath [
+                      libxkbcommon
+                      vulkan-loader
+                    ]
+                  }
+              '';
+
+            meta = {
+              homepage = "https://github.com/yadokani389/flow-clock";
+              license = with pkgs.lib.licenses; [
+                asl20
+                mit
               ];
-
-              buildInputs = with pkgs; [
-                zstd
-                libglvnd
-                alsa-lib
-                udev
-                vulkan-loader
-                wayland
-                xorg.libX11
-                xorg.libXcursor
-                xorg.libXi
-                xorg.libXrandr
-              ];
-
-              postFixup =
-                with pkgs;
-                lib.optionalString stdenv.hostPlatform.isLinux ''
-                  patchelf $out/bin/flow-clock \
-                    --add-rpath ${
-                      lib.makeLibraryPath [
-                        libxkbcommon
-                        vulkan-loader
-                      ]
-                    }
-                '';
-
-              meta = {
-                homepage = "https://github.com/yadokani389/flow-clock";
-                license = with pkgs.lib.licenses; [
-                  asl20
-                  mit
-                ];
-                mainProgram = "flow-clock";
-              };
+              mainProgram = "flow-clock";
             };
+          };
         in
         {
           _module.args.pkgs = import nixpkgs {
@@ -106,11 +110,7 @@
             overlays = [ inputs.rust-overlay.overlays.default ];
           };
 
-          packages = {
-            default = flow-clock "wayland";
-            wayland = flow-clock "wayland";
-            x11 = flow-clock "x11";
-          };
+          packages.default = flow-clock;
 
           devShells.default = pkgs.mkShell {
             inputsFrom = [

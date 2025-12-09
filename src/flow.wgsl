@@ -88,23 +88,18 @@ fn fragment(input: VertexOutput) -> @location(0) vec4<f32> {
     let obs_center = fields.z;
     let obs_edge = max(max(s_n.z, s_s.z), max(s_e.z, s_w.z));
 
-    if obs_center > 0.5 {
+    if 0.5 < obs_center {
         return vec4(0.0, 0.0, 0.0, 1.0);
     }
 
-    // 1px colored outline on non-obstacle pixels touching an obstacle.
-    if obs_edge > 0.5 {
-        let dens_n = max(fields.x, 0.2);
-        let temp_n = fields.y;
-        let brightness = max(tone_map_density(dens_n), 0.6);
-        let tt = tone_map_temperature(temp_n);
-        let rgb = hue_to_rgb(0.6 + 0.5 * tt);
-        return vec4(rgb * brightness, 1.0);
-    }
-
-    let brightness = tone_map_density(fields.x);
+    var brightness = tone_map_density(fields.x);
     let tt = tone_map_temperature(fields.y);
     let rgb = hue_to_rgb(0.6 + 0.5 * tt);
+
+    if 0.5 < obs_edge {
+        brightness = max(brightness, 0.8);
+    }
+
     // Multiply color by brightness so low-density areas stay dark while hue follows temperature.
     return vec4(rgb * brightness, brightness);
 }
