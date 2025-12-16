@@ -2370,7 +2370,6 @@ dependencies = [
  "bevy_live_wallpaper",
  "chrono",
  "clap",
- "uuid",
 ]
 
 [[package]]

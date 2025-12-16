@@ -1,25 +1,22 @@
 #![allow(clippy::too_many_arguments)]
 
-mod clock;
-mod sim;
-
 use bevy::asset::RenderAssetUsages;
-use bevy::image::ImageSampler;
 use bevy::prelude::*;
-use bevy::render::render_resource::{
-    AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat,
-};
-use bevy::shader::ShaderRef;
-use bevy::sprite_render::{Material2d, Material2dPlugin, MeshMaterial2d};
+use bevy::render::storage::ShaderStorageBuffer;
+use bevy::sprite_render::MeshMaterial2d;
 use bevy_live_wallpaper::{
     LiveWallpaperCamera, LiveWallpaperPlugin, WallpaperDisplayMode, WallpaperPointerState,
     WallpaperSurfaceInfo, WallpaperTargetMonitor,
 };
 use clap::Parser;
-use clock::ClockField;
-use sim::{FluidSim, GRID_SIZE, TIME_STEP};
-use std::marker::PhantomData;
-use uuid::Uuid;
+
+use crate::clock::ClockField;
+use crate::flow_shader::{FlowShader, FlowShaderPlugin};
+use crate::sim::{FluidSim, GRID_SIZE, TIME_STEP};
+
+mod clock;
+mod flow_shader;
+mod sim;
 
 const SMOKE_EMIT_RADIUS: usize = 5;
 const SMOKE_DENSITY_INJECT: f32 = 16.0;
@@ -28,11 +25,6 @@ const POINTER_EMIT_RADIUS: usize = 6;
 const BUOYANCY_FORCE: f32 = 1.2;
 const TEMP_COOL_BAND: usize = GRID_SIZE / 12;
 const TEMP_COOL_FACTOR: f32 = 0.8;
-
-#[derive(Resource)]
-struct SimImage {
-    handle: Handle<Image>,
-}
 
 #[derive(Default)]
 struct FixedStepAccum {
@@ -44,18 +36,8 @@ struct Obstacles {
     mask: Vec<bool>,
 }
 
-#[derive(Resource)]
-struct FlowMaterialHandle {
-    material: Handle<FlowMaterial>,
-}
 #[derive(Component)]
-struct FlowQuad;
-
-const FLOW_SHADER: &str = include_str!("flow.wgsl");
-const FLOW_SHADER_HANDLE: Handle<Shader> = Handle::Uuid(
-    Uuid::from_u128(0xfeed_cafe_dead_beef_0123_4567_89ab_cdef),
-    PhantomData,
-);
+struct BillBoardQuad;
 
 #[derive(Parser, Debug)]
 #[command(version, about, long_about = None)]
@@ -94,22 +76,23 @@ fn main() {
         }
     }
 
-    app.add_plugins(DefaultPlugins.set(window_plugin));
-
-    app.add_plugins(LiveWallpaperPlugin {
-        target_monitor: if args.all {
-            WallpaperTargetMonitor::All
-        } else {
-            WallpaperTargetMonitor::Index(args.target)
+    app.add_plugins((
+        DefaultPlugins.set(window_plugin),
+        LiveWallpaperPlugin {
+            target_monitor: if args.all {
+                WallpaperTargetMonitor::All
+            } else {
+                WallpaperTargetMonitor::Index(args.target)
+            },
+            display_mode: if args.windowed {
+                WallpaperDisplayMode::Windowed
+            } else {
+                WallpaperDisplayMode::Wallpaper
+            },
+            ..Default::default()
         },
-        display_mode: if args.windowed {
-            WallpaperDisplayMode::Windowed
-        } else {
-            WallpaperDisplayMode::Wallpaper
-        },
-        ..Default::default()
-    })
-    .add_plugins(Material2dPlugin::<FlowMaterial>::default())
+        FlowShaderPlugin,
+    ))
     .insert_resource(ClearColor(Color::BLACK))
     .insert_resource(ClockField::new())
     .insert_resource(Obstacles {
@@ -126,87 +109,33 @@ fn main() {
             cool_temperature_top,
             apply_buoyancy,
             advance_sim,
-            upload_sim_texture,
-            sync_canvas_size,
+            flow_shader::update_gpu_data,
+            size_quad,
         )
             .chain(),
     )
     .run();
 }
 
-#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
-struct FlowMaterial {
-    #[texture(0)]
-    field: Handle<Image>,
-    #[uniform(1)]
-    params: FlowParamsUniform,
-}
-
-#[derive(ShaderType, Clone, Copy, Debug)]
-struct FlowParamsUniform {
-    grid_size: Vec2,
-    screen_size: Vec2,
-}
-
-impl Material2d for FlowMaterial {
-    fn fragment_shader() -> ShaderRef {
-        FLOW_SHADER_HANDLE.clone().into()
-    }
-}
-
 fn setup_scene(
     mut commands: Commands,
-    mut images: ResMut<Assets<Image>>,
-    mut shaders: ResMut<Assets<Shader>>,
-    mut materials: ResMut<Assets<FlowMaterial>>,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut flow_shaders: ResMut<Assets<FlowShader>>,
+    mut buffers: ResMut<Assets<ShaderStorageBuffer>>,
 ) {
-    let extent = Extent3d {
-        width: GRID_SIZE as u32,
-        height: GRID_SIZE as u32,
-        depth_or_array_layers: 1,
-    };
-
-    let mut image = Image::new_fill(
-        extent,
-        TextureDimension::D2,
-        &[0u8; 16],
-        TextureFormat::Rgba32Float,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
-    );
-    image.sampler = ImageSampler::linear();
-    let image_handle = images.add(image);
-
-    shaders
-        .insert(
-            FLOW_SHADER_HANDLE.id(),
-            Shader::from_wgsl(FLOW_SHADER, "flow.wgsl"),
-        )
-        .ok();
-
-    let material_handle = materials.add(FlowMaterial {
-        field: image_handle.clone(),
-        params: FlowParamsUniform {
-            grid_size: Vec2::splat(GRID_SIZE as f32),
-            screen_size: Vec2::ONE, // updated on first sync
-        },
-    });
-
     commands.spawn((Camera2d, LiveWallpaperCamera));
+
+    let sim = buffers.add(ShaderStorageBuffer::from(
+        [0; GRID_SIZE * GRID_SIZE * 4 * std::mem::size_of::<f32>()],
+    ));
 
     commands.spawn((
         Mesh2d(meshes.add(Rectangle::default())),
-        MeshMaterial2d(material_handle.clone()),
-        Transform::default(),
-        FlowQuad,
+        MeshMaterial2d(flow_shaders.add(FlowShader { sim })),
+        Transform::from_translation(Vec3::ZERO),
+        BillBoardQuad,
     ));
 
-    commands.insert_resource(SimImage {
-        handle: image_handle,
-    });
-    commands.insert_resource(FlowMaterialHandle {
-        material: material_handle,
-    });
     commands.insert_resource(FluidSim::new(GRID_SIZE, GRID_SIZE));
 }
 
@@ -338,63 +267,17 @@ fn advance_sim(
     }
 }
 
-fn upload_sim_texture(
-    sim: Res<FluidSim>,
-    obstacles: Res<Obstacles>,
-    mut images: ResMut<Assets<Image>>,
-    sim_image: Res<SimImage>,
-) {
-    let Some(image) = images.get_mut(&sim_image.handle) else {
-        return;
-    };
-
-    let expected_len = sim.w * sim.h * 4 * std::mem::size_of::<f32>();
-    let data = image.data.get_or_insert_with(|| vec![0; expected_len]);
-    if data.len() != expected_len {
-        data.resize(expected_len, 0);
-    }
-
-    for i in 0..sim.dens.len() {
-        let base = i * 16;
-        let dens_bytes = sim.dens[i].to_le_bytes();
-        let temp_bytes = sim.temp[i].to_le_bytes();
-        let obs = if obstacles.mask.get(i).copied().unwrap_or(false) {
-            1.0_f32
-        } else {
-            0.0_f32
-        };
-        let obs_bytes = obs.to_le_bytes();
-        let a_bytes = 1.0_f32.to_le_bytes();
-
-        data[base..base + 4].copy_from_slice(&dens_bytes);
-        data[base + 4..base + 8].copy_from_slice(&temp_bytes);
-        data[base + 8..base + 12].copy_from_slice(&obs_bytes);
-        data[base + 12..base + 16].copy_from_slice(&a_bytes);
-    }
-}
-
-fn sync_canvas_size(
+fn size_quad(
     surface: Res<WallpaperSurfaceInfo>,
-    mut quad: Single<&mut Transform, With<FlowQuad>>,
-    mut materials: ResMut<Assets<FlowMaterial>>,
-    mat_handle: Res<FlowMaterialHandle>,
+    mut query: Query<&mut Transform, With<BillBoardQuad>>,
 ) {
     let size = surface.size;
-    let mut changed = false;
-    if quad.scale.x != size.x {
-        quad.scale.x = size.x;
-        changed = true;
-    }
-    if quad.scale.y != size.y {
-        quad.scale.y = size.y;
-        changed = true;
-    }
-    if changed {
-        quad.scale.z = 1.0;
+    if size.x == 0.0 || size.y == 0.0 {
+        return;
     }
 
-    if let Some(mat) = materials.get_mut(&mat_handle.material) {
-        mat.params.screen_size = size;
+    for mut transform in &mut query {
+        transform.scale = Vec3::new(size.x, size.y, 1.0);
     }
 }
 

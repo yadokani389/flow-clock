@@ -1,12 +1,10 @@
 #import bevy_sprite::mesh2d_vertex_output::VertexOutput
+#import bevy_render::view::View
 
-struct FlowParams {
-    grid_size: vec2<f32>,
-    screen_size: vec2<f32>,
-}
+@group(0) @binding(0) var<uniform> view: View;
+@group(#{MATERIAL_BIND_GROUP}) @binding(0) var<storage, read> sim: array<vec4<f32>, 16384>; // GRID_SIZE * GRID_SIZE
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(0) var field_tex: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(1) var<uniform> params: FlowParams;
+const GRID_SIZE = 128;
 
 fn s_curve(x: f32) -> f32 {
     return x * x * (3.0 - 2.0 * x);
@@ -44,23 +42,23 @@ fn hue_to_rgb(h: f32) -> vec3<f32> {
 
 fn sample_fields(uv: vec2<f32>) -> vec3<f32> {
     let uv_clamped = clamp(uv, vec2(0.0, 0.0), vec2(1.0, 1.0));
-    let grid = params.grid_size - vec2(1.0, 1.0);
+    let grid = GRID_SIZE - vec2(1.0, 1.0);
     let gpos = uv_clamped * grid;
     let base = floor(gpos);
     let frac = fract(gpos);
 
-    let max_x = i32(params.grid_size.x) - 1;
-    let max_y = i32(params.grid_size.y) - 1;
+    let max_x = GRID_SIZE - 1;
+    let max_y = GRID_SIZE - 1;
 
     let x0 = clamp(i32(base.x), 0, max_x);
     let y0 = clamp(i32(base.y), 0, max_y);
     let x1 = clamp(x0 + 1, 0, max_x);
     let y1 = clamp(y0 + 1, 0, max_y);
 
-    let p00 = textureLoad(field_tex, vec2<i32>(x0, y0), 0);
-    let p10 = textureLoad(field_tex, vec2<i32>(x1, y0), 0);
-    let p01 = textureLoad(field_tex, vec2<i32>(x0, y1), 0);
-    let p11 = textureLoad(field_tex, vec2<i32>(x1, y1), 0);
+    let p00 = sim[y0 * GRID_SIZE + x0];
+    let p10 = sim[y0 * GRID_SIZE + x1];
+    let p01 = sim[y1 * GRID_SIZE + x0];
+    let p11 = sim[y1 * GRID_SIZE + x1];
 
     let dens0 = mix(p00.x, p10.x, frac.x);
     let dens1 = mix(p01.x, p11.x, frac.x);
@@ -79,11 +77,11 @@ fn sample_fields(uv: vec2<f32>) -> vec3<f32> {
 fn fragment(input: VertexOutput) -> @location(0) vec4<f32> {
     // Derive UV from world position so it works even if mesh UVs are absent.
     // Flip Y because world Y+ is up, but texture V+ is down.
-    let uv_raw = input.world_position.xy / params.screen_size + vec2(0.5, 0.5);
+    let uv_raw = input.world_position.xy / view.viewport.zw + vec2(0.5, 0.5);
     let uv = vec2(uv_raw.x, 1.0 - uv_raw.y);
 
     let fields = sample_fields(uv);
-    let texel = vec2(1.0, 1.0) / params.grid_size;
+    let texel = vec2(1.0, 1.0) / GRID_SIZE;
 
     let s_n = sample_fields(uv + vec2(0.0, -texel.y));
     let s_s = sample_fields(uv + vec2(0.0, texel.y));
