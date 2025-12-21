@@ -1,14 +1,9 @@
 use bevy::prelude::*;
 
 pub const GRID_SIZE: usize = 128;
-pub const DIFFUSION: f32 = 0.00003;
-pub const VISCOSITY: f32 = 0.00001;
 pub const ITERATIONS: usize = 8;
-pub const DENSITY_DECAY: f32 = 0.98;
-pub const TEMPERATURE_DECAY: f32 = 0.985;
 pub const TEMPERATURE_MAX: f32 = 6.0;
 pub const TIME_STEP: f32 = 1.0 / 60.0;
-pub const VELOCITY_DECAY: f32 = 0.975;
 
 #[derive(Resource)]
 pub struct FluidSim {
@@ -181,7 +176,15 @@ impl FluidSim {
         Self::set_bnd(b, d, w, h);
     }
 
-    pub fn step(&mut self, dt: f32) {
+    pub fn step(
+        &mut self,
+        dt: f32,
+        viscosity: f32,
+        diffusion: f32,
+        density_decay: f32,
+        temperature_decay: f32,
+        velocity_decay: f32,
+    ) {
         Self::add_source(&mut self.dens, &self.dens_prev, dt);
         Self::add_source(&mut self.temp, &self.temp_prev, dt);
         Self::add_source(&mut self.vx, &self.vx_prev, dt);
@@ -197,7 +200,7 @@ impl FluidSim {
             1,
             &mut self.vx_prev,
             &self.vx,
-            VISCOSITY,
+            viscosity,
             dt,
             ITERATIONS,
             self.w,
@@ -207,7 +210,7 @@ impl FluidSim {
             2,
             &mut self.vy_prev,
             &self.vy,
-            VISCOSITY,
+            viscosity,
             dt,
             ITERATIONS,
             self.w,
@@ -263,7 +266,7 @@ impl FluidSim {
             0,
             &mut self.dens_prev,
             &self.dens,
-            DIFFUSION,
+            diffusion,
             dt,
             ITERATIONS,
             self.w,
@@ -285,7 +288,7 @@ impl FluidSim {
             0,
             &mut self.temp_prev,
             &self.temp,
-            DIFFUSION,
+            diffusion,
             dt,
             ITERATIONS,
             self.w,
@@ -304,18 +307,18 @@ impl FluidSim {
 
         // Decay
         for d in self.dens.iter_mut() {
-            *d *= DENSITY_DECAY;
+            *d *= density_decay;
         }
         for t in self.temp.iter_mut() {
-            *t *= TEMPERATURE_DECAY;
+            *t *= temperature_decay;
             *t = t.min(TEMPERATURE_MAX);
         }
 
         let (mut sum_vx, mut sum_vy) = (0.0, 0.0);
 
         for (vx, vy) in self.vx.iter_mut().zip(self.vy.iter_mut()) {
-            *vx *= VELOCITY_DECAY;
-            *vy *= VELOCITY_DECAY;
+            *vx *= velocity_decay;
+            *vy *= velocity_decay;
             sum_vx += *vx;
             sum_vy += *vy;
         }

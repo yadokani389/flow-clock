@@ -1,20 +1,19 @@
 #![allow(clippy::too_many_arguments)]
 
-use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
 use bevy::render::storage::ShaderStorageBuffer;
 use bevy::sprite_render::MeshMaterial2d;
 use bevy_live_wallpaper::{
-    LiveWallpaperCamera, LiveWallpaperPlugin, WallpaperDisplayMode, WallpaperPointerState,
-    WallpaperSurfaceInfo, WallpaperTargetMonitor,
+    LiveWallpaperCamera, LiveWallpaperPlugin, WallpaperPointerState, WallpaperSurfaceInfo,
 };
-use clap::Parser;
 
 use crate::clock::ClockField;
+use crate::config::{AppConfig, WallpaperTarget};
 use crate::flow_shader::{FlowShader, FlowShaderPlugin};
 use crate::sim::{FluidSim, GRID_SIZE, TIME_STEP};
 
 mod clock;
+mod config;
 mod flow_shader;
 mod sim;
 
@@ -22,7 +21,6 @@ const SMOKE_EMIT_RADIUS: usize = 5;
 const SMOKE_DENSITY_INJECT: f32 = 16.0;
 const SMOKE_TEMP_INJECT: f32 = 4.0;
 const POINTER_EMIT_RADIUS: usize = 6;
-const BUOYANCY_FORCE: f32 = 1.2;
 const TEMP_COOL_BAND: usize = GRID_SIZE / 12;
 const TEMP_COOL_FACTOR: f32 = 0.8;
 
@@ -39,28 +37,15 @@ struct Obstacles {
 #[derive(Component)]
 struct BillBoardQuad;
 
-#[derive(Parser, Debug)]
-#[command(version, about, long_about = None)]
-struct Args {
-    /// Target monitor index (ignored if --all)
-    #[arg(short, long, default_value_t = 0)]
-    target: usize,
-    /// Use all monitors as one desktop span
-    #[arg(short, long)]
-    all: bool,
-    /// run in normal window instead of desktop wallpaper
-    #[arg(long)]
-    windowed: bool,
-}
-
 fn main() {
     let mut app = App::new();
 
-    let args = Args::parse();
+    let config =
+        AppConfig::load_from_file(&dirs::config_dir().unwrap().join("flow-clock/config.toml"));
 
     let mut window_plugin = WindowPlugin::default();
 
-    if !args.windowed {
+    if config.wallpaper_target != WallpaperTarget::Windowed {
         #[cfg(any(feature = "wayland", feature = "x11"))]
         {
             window_plugin.primary_window = None;
@@ -79,16 +64,8 @@ fn main() {
     app.add_plugins((
         DefaultPlugins.set(window_plugin),
         LiveWallpaperPlugin {
-            target_monitor: if args.all {
-                WallpaperTargetMonitor::All
-            } else {
-                WallpaperTargetMonitor::Index(args.target)
-            },
-            display_mode: if args.windowed {
-                WallpaperDisplayMode::Windowed
-            } else {
-                WallpaperDisplayMode::Wallpaper
-            },
+            target_monitor: config.wallpaper_target.into(),
+            display_mode: config.wallpaper_target.into(),
             ..Default::default()
         },
         FlowShaderPlugin,
@@ -98,6 +75,7 @@ fn main() {
     .insert_resource(Obstacles {
         mask: vec![false; GRID_SIZE * GRID_SIZE],
     })
+    .insert_resource(config)
     .add_systems(Startup, setup_scene)
     .add_systems(
         Update,
@@ -122,6 +100,7 @@ fn setup_scene(
     mut meshes: ResMut<Assets<Mesh>>,
     mut flow_shaders: ResMut<Assets<FlowShader>>,
     mut buffers: ResMut<Assets<ShaderStorageBuffer>>,
+    config: Res<AppConfig>,
 ) {
     commands.spawn((Camera2d, LiveWallpaperCamera));
 
@@ -131,7 +110,17 @@ fn setup_scene(
 
     commands.spawn((
         Mesh2d(meshes.add(Rectangle::default())),
-        MeshMaterial2d(flow_shaders.add(FlowShader { sim })),
+        MeshMaterial2d(flow_shaders.add(FlowShader {
+            sim,
+            uniforms: flow_shader::FlowShaderUniforms {
+                temp_color_offset: config.temp_color_offset,
+                temp_color_scale: config.temp_color_scale,
+                density_exposure: config.density_exposure,
+                density_inv_gamma: config.density_inv_gamma,
+                temp_exposure: config.temp_exposure,
+                temp_inv_gamma: config.temp_inv_gamma,
+            },
+        })),
         Transform::from_translation(Vec3::ZERO),
         BillBoardQuad,
     ));
@@ -243,11 +232,11 @@ fn cool_temperature_top(mut sim: ResMut<FluidSim>) {
     }
 }
 
-fn apply_buoyancy(mut sim: ResMut<FluidSim>) {
+fn apply_buoyancy(mut sim: ResMut<FluidSim>, config: Res<AppConfig>) {
     // Apply upward force proportional to temperature.
     for i in 0..sim.vy_prev.len() {
         let t = sim.temp[i];
-        sim.vy_prev[i] -= t * BUOYANCY_FORCE;
+        sim.vy_prev[i] -= t * config.buoyancy_force;
     }
 }
 
@@ -256,11 +245,19 @@ fn advance_sim(
     time: Res<Time>,
     obstacles: Res<Obstacles>,
     mut accum: Local<FixedStepAccum>,
+    config: Res<AppConfig>,
 ) {
     accum.accum += time.delta_secs();
     let mut steps = 0;
     while accum.accum >= TIME_STEP && steps < 2 {
-        sim.step(TIME_STEP);
+        sim.step(
+            TIME_STEP,
+            config.viscosity,
+            config.diffusion,
+            config.density_decay,
+            config.temperature_decay,
+            config.velocity_decay,
+        );
         apply_obstacles(&mut sim, &obstacles.mask);
         accum.accum -= TIME_STEP;
         steps += 1;

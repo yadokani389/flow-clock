@@ -1,7 +1,10 @@
 use bevy::{
     asset::embedded_asset,
     prelude::*,
-    render::{render_resource::AsBindGroup, storage::ShaderStorageBuffer},
+    render::{
+        render_resource::{AsBindGroup, ShaderType},
+        storage::ShaderStorageBuffer,
+    },
     shader::ShaderRef,
     sprite_render::{Material2d, Material2dPlugin},
 };
@@ -22,6 +25,18 @@ impl Plugin for FlowShaderPlugin {
 pub struct FlowShader {
     #[storage(0, read_only)]
     pub sim: Handle<ShaderStorageBuffer>,
+    #[uniform(1)]
+    pub uniforms: FlowShaderUniforms,
+}
+
+#[derive(ShaderType, Debug, Clone, Default)]
+pub struct FlowShaderUniforms {
+    pub temp_color_offset: f32,
+    pub temp_color_scale: f32,
+    pub density_exposure: f32,
+    pub density_inv_gamma: f32,
+    pub temp_exposure: f32,
+    pub temp_inv_gamma: f32,
 }
 
 impl Material2d for FlowShader {

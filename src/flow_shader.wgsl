@@ -1,8 +1,18 @@
 #import bevy_sprite::mesh2d_vertex_output::VertexOutput
 #import bevy_render::view::View
 
+struct Uniforms {
+    temp_color_offset: f32,
+    temp_color_scale: f32,
+    density_exposure: f32,
+    density_inv_gamma: f32,
+    temp_exposure: f32,
+    temp_inv_gamma: f32,
+}
+
 @group(0) @binding(0) var<uniform> view: View;
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<storage, read> sim: array<vec4<f32>, 16384>; // GRID_SIZE * GRID_SIZE
+@group(#{MATERIAL_BIND_GROUP}) @binding(1) var<uniform> uniforms: Uniforms;
 
 const GRID_SIZE = 128;
 
@@ -11,17 +21,14 @@ fn s_curve(x: f32) -> f32 {
 }
 
 fn tone_map_density(d: f32) -> f32 {
-    let exposure = 1.5;
-    let v = (d * exposure) / (1.0 + d * exposure);
-    let y = clamp(v, 0.0, 1.0);
+    let v = (d * uniforms.density_exposure) / (1.0 + d * uniforms.density_exposure);
+    let y = clamp(pow(v, uniforms.density_inv_gamma), 0.0, 1.0);
     return s_curve(y);
 }
 
 fn tone_map_temperature(t: f32) -> f32 {
-    let exposure = 2.0;
-    let v = (t * exposure) / (1.0 + t * exposure);
-    let inv_gamma = 1.0 / 1.15;
-    let y = clamp(pow(v, inv_gamma), 0.0, 1.0);
+    let v = (t * uniforms.temp_exposure) / (1.0 + t * uniforms.temp_exposure);
+    let y = clamp(pow(v, uniforms.temp_inv_gamma), 0.0, 1.0);
     return s_curve(s_curve(y));
 }
 
@@ -97,7 +104,7 @@ fn fragment(input: VertexOutput) -> @location(0) vec4<f32> {
 
     var brightness = tone_map_density(fields.x);
     let tt = tone_map_temperature(fields.y);
-    let rgb = hue_to_rgb(0.667 + 0.35 * tt);
+    let rgb = hue_to_rgb(uniforms.temp_color_offset + uniforms.temp_color_scale * tt);
 
     if 0.5 < obs_edge {
         brightness = max(brightness, 0.8);
