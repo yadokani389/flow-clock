@@ -1,0 +1,41 @@
+# Default configuration for komyaku-wallpaper.
+# - Copy `config.example.toml` to your config dir and tweak values:
+#   - Linux/BSD: `~/.config/komyaku-wallpaper/config.toml`
+#   - Windows: `~\AppData\Roaming\komyaku-wallpaper\config.toml`
+# and adjust values as needed.
+
+# Wallpaper target selection
+# Options:
+#   "Primary"           -> use the primary display (default)
+#   "All"               -> span all displays as a single wallpaper
+#   "Windowed"          -> run in a window instead of wallpaper mode
+#   { Index = <usize> }  -> target a specific display by its 0-based index
+wallpaper_target = "Primary"
+
+# ---- Simulation Physics -------------------------------------------------
+# Viscosity controls how quickly velocity diffuses; smaller = more fluid.
+viscosity = 0.00001
+# Diffusion controls how density spreads over time.
+diffusion = 0.00003
+# Density decay factor applied each frame (0-1); lower = faster fade.
+density_decay = 0.98
+# Temperature decay factor applied each frame (0-1); lower = faster fade.
+temperature_decay = 0.985
+# Velocity decay factor applied each frame (0-1); lower = faster slowdown.
+velocity_decay = 0.975
+# Upward force from hot cells; higher = stronger buoyancy.
+buoyancy_force = 1.2
+
+# ---- Rendering & Color --------------------------------------------------
+# Hue offset for temperature visualization (0-1 wraps around the color wheel).
+temp_color_offset = 0.667
+# Hue scale; higher spreads colors further apart.
+temp_color_scale = 0.35
+# Exposure applied to density channel; higher = brighter smoke.
+density_exposure = 1.5
+# Inverse gamma for density; <1 brightens shadows, >1 darkens.
+density_inv_gamma = 1.0
+# Exposure applied to temperature color; higher = brighter heat.
+temp_exposure = 2.0
+# Inverse gamma for temperature; tweak to balance midtones.
+temp_inv_gamma = 0.8

@@ -17,3 +17,9 @@ nix run github:yadokani389/flow-clock
 ```sh
 cargo run
 ```
+
+## Configuration
+
+- Copy `config.example.toml` to your config dir and tweak values:
+  - Linux/BSD: `~/.config/komyaku-wallpaper/config.toml`
+  - Windows: `~\AppData\Roaming\komyaku-wallpaper\config.toml`
