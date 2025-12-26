@@ -49,8 +49,8 @@ fn hue_to_rgb(h: f32) -> vec3<f32> {
 
 fn sample_fields(uv: vec2<f32>) -> vec3<f32> {
     let uv_clamped = clamp(uv, vec2(0.0, 0.0), vec2(1.0, 1.0));
-    let grid = GRID_SIZE - vec2(1.0, 1.0);
-    let gpos = uv_clamped * grid;
+    let grid = vec2(f32(GRID_SIZE), f32(GRID_SIZE));
+    let gpos = uv_clamped * grid - vec2(0.5, 0.5);
     let base = floor(gpos);
     let frac = fract(gpos);
 
@@ -94,6 +94,10 @@ fn fragment(input: VertexOutput) -> @location(0) vec4<f32> {
     let s_s = sample_fields(uv + vec2(0.0, texel.y));
     let s_e = sample_fields(uv + vec2(texel.x, 0.0));
     let s_w = sample_fields(uv + vec2(-texel.x, 0.0));
+    let s_ne = sample_fields(uv + vec2(texel.x, -texel.y));
+    let s_nw = sample_fields(uv + vec2(-texel.x, -texel.y));
+    let s_se = sample_fields(uv + vec2(texel.x, texel.y));
+    let s_sw = sample_fields(uv + vec2(-texel.x, texel.y));
 
     let obs_center = fields.z;
     let obs_edge = max(max(s_n.z, s_s.z), max(s_e.z, s_w.z));
@@ -102,8 +106,11 @@ fn fragment(input: VertexOutput) -> @location(0) vec4<f32> {
         return vec4(0.0, 0.0, 0.0, 1.0);
     }
 
-    var brightness = tone_map_density(fields.x);
-    let tt = tone_map_temperature(fields.y);
+    let dens_blur = (fields.x * 4.0 + (s_n.x + s_s.x + s_e.x + s_w.x) * 2.0 + (s_ne.x + s_nw.x + s_se.x + s_sw.x)) / 16.0;
+    let temp_blur = (fields.y * 4.0 + (s_n.y + s_s.y + s_e.y + s_w.y) * 2.0 + (s_ne.y + s_nw.y + s_se.y + s_sw.y)) / 16.0;
+
+    var brightness = tone_map_density(dens_blur);
+    let tt = tone_map_temperature(temp_blur);
     let rgb = hue_to_rgb(uniforms.temp_color_offset + uniforms.temp_color_scale * tt);
 
     if 0.5 < obs_edge {
